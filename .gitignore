@@ -3,3 +3,6 @@ build-qnx/
 __pycache__/
 *.csv
 .pytest_cache/
+01_tick
+02_watchdog
+pet

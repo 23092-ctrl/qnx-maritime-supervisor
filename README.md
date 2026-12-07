@@ -10,6 +10,9 @@ word on thrust out of the AI stack and into a small QNX process with hard timing
 millisecond it checks the captain's commands against a set of safety rules and sends the motors
 only what is safe.
 
+**New to QNX?** The [codelab](codelab/README.md) builds a smaller version of the same idea step by
+step: a watchdog with timer pulses, message passing and a resource manager, in QEMU.
+
 SARA itself stays private; this repository is self-contained. A lightweight 2D simulator and a
 stand-in captain play SARA's role, so anyone can build, run and test everything here.
 
@@ -187,6 +190,7 @@ Gazebo simulation.
 | `simulator/sim.py` | 2D boat, sonar, GPS, stand-in captain, fault injection, live view |
 | `adapters/ros2/sara_bridge.py` | ROS 2 bridge for SARA's thruster mixer, odometry and sonar |
 | `tests/` | Unit tests (C) and real-time scenario tests (Python) |
+| `codelab/` | Tutorial: a real-time watchdog on QNX 8.0 (pulses, message passing, resource manager) |
 | `scripts/` | QEMU launcher, load tests for QNX and Linux, fault-isolation test |
 
 ## Limitations
