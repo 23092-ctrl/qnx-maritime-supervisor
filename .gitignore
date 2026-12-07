@@ -1,0 +1,5 @@
+build/
+build-qnx/
+__pycache__/
+*.csv
+.pytest_cache/

@@ -1,0 +1,15 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  host:
+    # The QNX build needs a licensed SDP, so CI covers the shared safety core and the
+    # simulator against the Linux build of the same code.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build && cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install pytest
+      - run: python -m pytest -q tests/
