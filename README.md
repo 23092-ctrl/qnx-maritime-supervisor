@@ -3,6 +3,8 @@
 **A real-time safety supervisor for an autonomous rescue boat, on QNX 8.0.** The AI captain proposes;
 QNX decides what reaches the motors.
 
+**Demo video (2:41):** https://youtu.be/i7nR6YfdhJ0 · **Codelab:** [a real-time watchdog on QNX 8.0](codelab/README.md)
+
 The boat this was built for is SARA, an autonomous rescue boat whose ROS 2 "AI captain" (YOLO
 drowning detection and mission control, running offline on the edge) steers towards a person in the
 water. An AI captain can freeze, crash, or command something unsafe. This project moves the last
