@@ -6,7 +6,7 @@
 P=${1:-60}
 BIN=${2:-./maritime-supervisor}
 slay -f maritime-supervisor >/dev/null 2>&1
-$BIN -r -p "$P" > /tmp/sv-load.log 2>&1 &
+$BIN -p "$P" > /tmp/sv-load.log 2>&1 &
 sleep 1
 echo arm > /dev/maritime-supervisor          # also resets the statistics
 PIDS=

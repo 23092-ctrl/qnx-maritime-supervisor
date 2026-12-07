@@ -11,7 +11,7 @@
  * The control thread runs SCHED_FIFO at high priority, and the channel is created with
  * _NTO_CHF_FIXED_PRIORITY so a low-priority sender cannot drag its priority down.
  *
- *   maritime-supervisor [-c captain-host] [-t tick-us] [-p priority] [-k clock-period-us]
+ *   maritime-supervisor [-c captain-host] [-t tick-us] [-p priority] [-k clock-period-us] [-P]
  *   echo arm > /dev/maritime-supervisor ; cat /dev/maritime-supervisor
  */
 #include "jitter.h"
@@ -197,14 +197,15 @@ int main(int argc, char **argv)
     long tick_us = 1000;
     int prio = 60;
     long clock_us = 0; /* 0: keep the system clock period */
-    int precise = 1;   /* TIMER_PRECISE: fire at expiry, not at the next clock tick (-r disables) */
-    for (int c; (c = getopt(argc, argv, "c:t:p:k:r")) != -1;) {
+    int precise = 0;   /* -P: TIMER_PRECISE, fire at expiry rather than on the next clock tick.
+                        * Off by default: in QEMU it was less stable than the tick-aligned timer. */
+    for (int c; (c = getopt(argc, argv, "c:t:p:k:P")) != -1;) {
         if (c == 'c') captain = optarg;
         else if (c == 't') tick_us = atol(optarg);
         else if (c == 'p') prio = atoi(optarg);
         else if (c == 'k') clock_us = atol(optarg);
-        else if (c == 'r') precise = 0;
-        else { fprintf(stderr, "usage: %s [-c captain-host] [-t tick-us] [-p priority] [-k clock-period-us] [-r]\n", argv[0]); return 2; }
+        else if (c == 'P') precise = 1;
+        else { fprintf(stderr, "usage: %s [-c captain-host] [-t tick-us] [-p priority] [-k clock-period-us] [-P]\n", argv[0]); return 2; }
     }
 
     sock = socket(AF_INET, SOCK_DGRAM, 0);

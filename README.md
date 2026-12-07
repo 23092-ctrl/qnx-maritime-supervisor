@@ -46,7 +46,7 @@ obstacle scenario the captain turns away when told `obstacle`.
 | What | Where |
 |---|---|
 | One control thread owns the safety core; every input reaches it as a **native message or pulse** on one private channel, so the core needs no locks | `supervisor/src/main_qnx.c`: `main` (`ChannelCreate`, `MsgReceive` loop), `udp_thread` (`MsgSend`) |
-| **Periodic timer delivered as a pulse** (`SIGEV_PULSE_INIT`, `timer_create`, absolute `timer_settime`, optional `TIMER_PRECISE`) | `main_qnx.c`: `main` |
+| **Periodic timer delivered as a pulse** (`SIGEV_PULSE_INIT`, `timer_create`, absolute `timer_settime`; `TIMER_PRECISE` with `-P`) | `main_qnx.c`: `main` |
 | **Real-time priorities**: control thread `SCHED_FIFO` 60, channel `_NTO_CHF_FIXED_PRIORITY` so a low-priority sender cannot lower it | `main_qnx.c`: `set_priority`, `ChannelCreate` |
 | **Resource manager** `/dev/maritime-supervisor`: `cat` returns live state and timing statistics, `echo arm/estop/reset/stats` are operator commands, both forwarded to the control thread by message passing | `main_qnx.c`: `resmgr_thread`, `io_read`, `io_write` |
 | QNX toolchain (`qcc`, `gcc_ntox86_64`) and QEMU image (`mkqnximage`) | `cmake/qnx-x86_64.cmake`, `scripts/run-qemu.sh` |
@@ -65,9 +65,27 @@ counted (`supervisor/include/jitter.h`).
 | Supervisor | Ticks | p99 late | p99.9 late | Ticks > 1 ms | Max |
 |---|---|---|---|---|---|
 | QNX, priority 60 | 21,027 | ≤ 10 µs | ≤ 20 µs | 1 | 1.1 ms |
+| QNX, priority 60, idle VM (no load), end-to-end run | ~14,000 | ≤ 1.12 ms (p50 ≈ 1.01 ms) | ≤ 1.42 ms | most | 3.9 ms |
 | QNX, priority 10 (same as the load) | 21,028 | 8.85 ms | 9.85 ms | 3,052 | 32.8 ms |
 | Linux 7.3 host (bare metal), normal priority, one busy loop per CPU (`scripts/load-test-linux.sh`) | 19,922 | 1.96 ms | 3.75 ms | 332 | 5.9 ms |
 | Linux 7.3 host (bare metal), `SCHED_FIFO` 60, 4 runs | ~20,500 each | ≤ 10–20 µs | ≤ 10–50 µs | 0 | 25–138 µs |
+
+**Fault isolation** (`scripts/fault-isolation.sh`). While the boat sails, the network stack
+`io-sock` (a user-space process on QNX) is killed with `slay -s KILL`. Reported on the serial
+console 3 s later:
+
+```
+io-sock running: 0  supervisor running: 1
+after: state: SAFE_STOP
+after: reasons: captain-lost
+after: thrust: left=+0.00 right=+0.00
+after: detect_latency_us: 743.3
+ticks_since_arm: 12019 before, 15074 after   (the 1 ms loop never stopped)
+```
+
+The supervisor keeps its schedule, notices that the captain can no longer reach it and stops the
+motors within a tick of the deadline. (On the host side the simulated motor controllers also
+cut thrust when the supervisor's output stops arriving.)
 
 **End to end** (simulator on the host, supervisor on QNX): when the captain freezes at 80% thrust,
 the supervisor cuts the motors **0.9 ms** after the 150 ms deadline. In the obstacle scenario
@@ -77,7 +95,9 @@ the boat stops short, turns, and reaches the person with no collision.
 metal, so the rows do not compare the two operating systems: the guest's CPUs are ordinary host
 threads, and isolated stalls of up to ~40 ms appeared when the host was busy, which QNX cannot
 prevent from inside a VM. Linux with real-time scheduling on bare metal did better than QNX in the
-VM. What the QNX rows do show is that priority alone isolates the control loop from saturating
+VM. Oddly, the idle VM ran ticks about 1 ms late while the loaded VM ran them on time; our
+unverified guess is that an idle virtual CPU halts and is woken through KVM about one clock tick
+late, which the busy loops prevent. What the QNX rows do show is that priority alone isolates the control loop from saturating
 load (p99 ≤ 10 µs vs 8.85 ms at equal priority) and that the deadline logic reacts within one
 tick. Bare-metal QNX figures (e.g. on a Raspberry Pi 5) are future work.
 
@@ -121,7 +141,7 @@ cd - && scripts/run-qemu.sh     # user-mode networking: no root; UDP 47100 and s
 ```bash
 scp -P 2222 build-qnx/maritime-supervisor scripts/load-test.sh root@localhost:/tmp/
 ssh -p 2222 root@localhost
-  /tmp/maritime-supervisor &          # options: -t tick-us -p priority -r (tick-aligned timer)
+  /tmp/maritime-supervisor &          # options: -t tick-us -p priority -P (TIMER_PRECISE)
   echo arm > /dev/maritime-supervisor
   cat /dev/maritime-supervisor
 ```
@@ -167,7 +187,7 @@ Gazebo simulation.
 | `simulator/sim.py` | 2D boat, sonar, GPS, stand-in captain, fault injection, live view |
 | `adapters/ros2/sara_bridge.py` | ROS 2 bridge for SARA's thruster mixer, odometry and sonar |
 | `tests/` | Unit tests (C) and real-time scenario tests (Python) |
-| `scripts/` | QEMU launcher and load tests for QNX and Linux |
+| `scripts/` | QEMU launcher, load tests for QNX and Linux, fault-isolation test |
 
 ## Limitations
 
