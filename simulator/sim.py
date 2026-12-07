@@ -131,7 +131,7 @@ def run(args):
     next_cmd = next_nav = 0.0
     latched = (0.0, 0.0)  # what the motors would hold with no supervisor
     rows = []
-    view = Viewer(world) if args.view else None
+    view = Viewer(world, args.scenario) if args.view else None
     start = time.monotonic()
 
     while t < args.duration:
@@ -188,7 +188,7 @@ def run(args):
                      "speed": boat.speed, "left": ml, "right": mr, "state": out["state"],
                      "reasons": "|".join(out["reasons"]), "phase": captain.phase,
                      "sonar": world.sonar(boat)})
-        if view and int(t / DT) % 5 == 0:
+        if view and int(t / DT) % 10 == 0:  # 10 Hz redraw keeps the loop real-time
             view.draw(boat, out, captain, t, args.scenario)
         t += DT
 
@@ -207,32 +207,55 @@ def run(args):
 
 
 class Viewer:
-    def __init__(self, world):
-        import matplotlib.pyplot as plt
-        self.plt = plt
-        plt.ion()
-        self.fig, self.ax = plt.subplots(figsize=(8, 6))
-        self.world = world
-        self.trail = []
+    """Live 2D view in a separate process: drawing takes ~100+ ms, which must never stall the
+    real-time loop (a stalled captain would trip the supervisor's 150 ms deadline)."""
+
+    def __init__(self, world, scenario):
+        import multiprocessing as mp
+        child, self.conn = mp.Pipe(duplex=False)  # (receiving end, sending end)
+        self.proc = mp.Process(target=_viewer_main, args=(child, world, scenario), daemon=True)
+        self.proc.start()
 
     def draw(self, b, out, captain, t, scenario):
-        ax = self.ax
-        ax.clear()
-        ax.set_aspect("equal")
-        ax.set_xlim(-20, 160)
-        ax.set_ylim(-60, 100)
-        ax.add_patch(self.plt.Circle((0, 0), 150, fill=False, ls="--", color="grey"))
-        vx, vy = self.world.victim
-        ax.plot(vx, vy, "o", color="tab:orange", ms=10)
-        for ox, oy, r in self.world.obstacles:
-            ax.add_patch(self.plt.Circle((ox, oy), r, color="tab:brown"))
-        self.trail.append((b.x, b.y))
-        xs, ys = zip(*self.trail)
-        ax.plot(xs, ys, color="tab:blue", lw=1)
-        ax.arrow(b.x, b.y, 4 * math.cos(b.heading), 4 * math.sin(b.heading), width=0.8, color="navy")
-        ax.set_title(f"{scenario}  t={t:5.1f}s  supervisor={out['state']}  {','.join(out['reasons'])}\n"
-                     f"captain={captain.phase}  thrust L={out['left']:+.2f} R={out['right']:+.2f}")
-        self.plt.pause(0.001)
+        self.conn.send((t, b.x, b.y, b.heading, b.speed, out["state"], out["reasons"], out["left"],
+                        out["right"], captain.phase))
+
+
+def _viewer_main(conn, world, scenario):
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Circle, Polygon
+    fig, ax = plt.subplots(figsize=(9.4, 9.6))
+    fig.canvas.manager.set_window_title("simulator: boat + AI captain")
+    ax.set_aspect("equal")
+    ax.set_xlim(-10, 75)
+    ax.set_ylim(-25, 55)
+    ax.add_patch(Circle((0, 0), 150, fill=False, ls="--", color="grey"))
+    ax.plot(*world.victim, "o", color="tab:orange", ms=12)
+    for ox, oy, r in world.obstacles:
+        ax.add_patch(Circle((ox, oy), r, color="tab:brown"))
+    trail, = ax.plot([], [], color="tab:blue", lw=1.5)
+    boat = ax.add_patch(Polygon([[0, 0], [0, 0], [0, 0]], color="navy"))
+    title = ax.set_title("")
+    xs, ys = [], []
+    plt.show(block=False)
+    while True:
+        msg = None
+        while conn.poll():
+            try:
+                msg = conn.recv()
+            except EOFError:
+                return
+        if msg:
+            t, x, y, h, v, state, reasons, left, right, phase = msg
+            xs.append(x)
+            ys.append(y)
+            trail.set_data(xs, ys)
+            c, s_ = math.cos(h), math.sin(h)
+            boat.set_xy([[x + 3 * c, y + 3 * s_], [x - 2 * c - 1.5 * s_, y - 2 * s_ + 1.5 * c],
+                         [x - 2 * c + 1.5 * s_, y - 2 * s_ - 1.5 * c]])
+            title.set_text(f"{scenario}  t={t:5.1f}s  supervisor={state}  {','.join(reasons)}\n"
+                           f"captain={phase}  thrust L={left:+.2f} R={right:+.2f}  {v:.1f} m/s")
+        plt.pause(0.05)
 
 
 if __name__ == "__main__":
