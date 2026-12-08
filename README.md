@@ -92,6 +92,27 @@ The supervisor keeps its schedule, notices that the captain can no longer reach 
 motors within a tick of the deadline. (On the host side the simulated motor controllers also
 cut thrust when the supervisor's output stops arriving.)
 
+**What if the supervisor itself dies?** (`scripts/supervisor-kill.sh`). A safety layer must not
+become a single point of failure, so the motors do not depend on it staying alive: the motor
+controllers apply thrust only while the supervisor's output keeps arriving, and cut it after
+100 ms of silence (the timeout that real ESCs implement in firmware; simulated here). And a
+supervisor that comes back must not restart the motors on its own. While the boat sails, the
+supervisor on QNX is killed with `slay -s KILL` (no cleanup, no last message), restarted 5 s
+later, and armed by the operator 5 s after that. Two runs gave the same result:
+
+```
+supervisor last heard at      t =  10.03 s  (boat at 2.43 m/s)
+motors at zero                t =  10.14 s  (110 ms of silence; fail-safe 100 ms)
+speed, motors off (drifting)  1.11 m/s after 1 s, 0.45 m/s after 3 s
+restarted supervisor heard    t =  15.23 s  state DISARMED, motors +0.00 +0.00
+  motors held at zero for 6.7 s although the captain kept commanding thrust
+thrust resumed after arm      t =  21.89 s  state ARMED
+```
+
+The 110 ms is the 100 ms timeout plus the simulation's 10 ms step. The restarted process starts
+`DISARMED`, and even once armed it waits for 1 s of steady captain commands before it allows
+thrust, so neither a crash nor a restart can surprise the people in the water.
+
 **End to end** (simulator on the host, supervisor on QNX): when the captain freezes at 80% thrust,
 the supervisor cuts the motors **0.9 ms** after the 150 ms deadline. In the obstacle scenario
 the boat stops short, turns, and reaches the person with no collision.
@@ -193,7 +214,7 @@ Gazebo simulation.
 | `adapters/ros2/sara_bridge.py` | ROS 2 bridge for SARA's thruster mixer, odometry and sonar |
 | `tests/` | Unit tests (C) and real-time scenario tests (Python) |
 | `codelab/` | Tutorial: a real-time watchdog on QNX 8.0 (pulses, message passing, resource manager) |
-| `scripts/` | QEMU launcher, load tests for QNX and Linux, fault-isolation test |
+| `scripts/` | QEMU launcher, load tests for QNX and Linux, fault-isolation and supervisor-kill tests |
 
 ## Limitations
 

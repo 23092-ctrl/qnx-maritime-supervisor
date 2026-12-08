@@ -70,6 +70,8 @@ for SARA, and a codelab.
 | Resource manager `/dev/maritime-supervisor` (status via `cat`, operator commands via `echo`), forwarded to the control thread by message passing | `main_qnx.c`: `resmgr_thread`, `io_read`, `io_write` |
 | QNX toolchain and image | `cmake/qnx-x86_64.cmake` (qcc, `gcc_ntox86_64`), `scripts/run-qemu.sh`, `mkqnximage` |
 | Fault isolation of QNX's user-space network stack | `scripts/fault-isolation.sh` |
+| Killing the supervisor itself: motors fail safe, a restart does not resume thrust | `scripts/supervisor-kill.sh` |
+| Codelab: resource manager `io_close_ocb` detects a guarded process's death at once (the kernel closes its descriptors) | `codelab/solutions/03_watchdog_plus.c` |
 
 ## Results (measured on QNX 8.0 in QEMU/KVM, laptop i5-1135G7)
 
@@ -77,6 +79,10 @@ for SARA, and a codelab.
 - **Fault isolation:** while the boat sails, the network stack `io-sock` is killed. The supervisor
   keeps running (12,019 → 15,074 ticks in 3 s), sees the captain is unreachable and reaches
   SAFE_STOP 743 µs after the deadline.
+- **Supervisor killed:** with `kill -9` on the supervisor itself while the boat sails at 2.4 m/s,
+  the motor controllers cut thrust 110 ms later (100 ms timeout + 10 ms simulation step). The
+  restarted supervisor comes up DISARMED and holds the motors at zero for 6.7 s while the captain
+  keeps commanding thrust; thrust returns only after an operator arms it (two identical runs).
 - **Priority isolation:** with four busy loops at priority 10 saturating the CPUs for 20 s, the
   1 ms tick at priority 60 had p99 lateness ≤ 10 µs (1 tick over 1 ms out of ~21,000); at equal
   priority, p99 8.85 ms and 3,052 ticks over 1 ms.
@@ -119,9 +125,14 @@ Full instructions, host build and tests: README.md in the repository.
 ## Accomplishments that we're proud of
 
 - The fault-isolation test: killing the network stack mid-run does not stop the 1 ms safety loop.
+- The safety layer is not a single point of failure: killing the supervisor itself stops the
+  motors within 110 ms, and restarting it does not restart them.
 - Every number in the README and the video comes from a script in the repository.
 - The codelab teaches a QNX idea that is easy to miss: a file descriptor is a message-passing
   connection, so one dispatch loop can serve a resource manager, timer pulses and custom messages.
+  Its exercises (with tested solutions) show the other side: when the guarded process dies, the
+  kernel closes its descriptors and the watchdog learns it at once, while a hung process is only
+  caught by the deadline.
 
 ## What we learned
 

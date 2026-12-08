@@ -3,7 +3,7 @@
 CC = qcc -Vgcc_ntox86_64
 CFLAGS = -Wall -Wextra -O2
 
-all: 01_tick 02_watchdog pet
+all: 01_tick 02_watchdog pet solutions/03_watchdog_plus
 
 01_tick: 01_tick.c
 	$(CC) $(CFLAGS) -o $@ $<
@@ -14,5 +14,8 @@ all: 01_tick 02_watchdog pet
 pet: pet.c codelab.h
 	$(CC) $(CFLAGS) -o $@ $<
 
+solutions/03_watchdog_plus: solutions/03_watchdog_plus.c codelab.h
+	$(CC) $(CFLAGS) -o $@ $<
+
 clean:
-	rm -f 01_tick 02_watchdog pet
+	rm -f 01_tick 02_watchdog pet solutions/03_watchdog_plus

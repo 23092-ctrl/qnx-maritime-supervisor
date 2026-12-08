@@ -16,7 +16,30 @@ that make it different from a general-purpose OS:
 The key idea you will see: **on QNX, a file descriptor is a message-passing connection.** A
 client opens `/dev/codelab-wd` and sends its heartbeats with `MsgSend()` on that descriptor.
 
-Time: about 45 minutes, most of it the one-time setup.
+Time: about 60 minutes, most of it the one-time setup.
+
+| Step | Time | You will learn |
+|---|---|---|
+| [0. A QNX target in QEMU](#step-0-a-qnx-target-in-qemu) | 20 min | Build and boot a QNX 8.0 image without root or hardware |
+| [1. A 1 ms tick](#step-1-a-1-ms-tick-delivered-as-a-pulse) | 10 min | Channels, timer pulses, `MsgReceive`, `SCHED_FIFO` |
+| [2. A watchdog that is a file](#step-2-a-watchdog-that-is-a-file) | 15 min | Resource manager, `message_attach`, `pulse_attach`, one dispatch loop, `MsgSend` on a file descriptor |
+| [3. Saturate the CPUs](#step-3-saturate-the-cpus) | 5 min | Why priorities, not speed, make a real-time guarantee |
+| [Exercises](#exercises) | 15 min | `io_write`, and detecting a dead process instantly with `io_close_ocb` |
+
+Everything in this codelab travels through **one channel** of the watchdog process:
+
+```mermaid
+flowchart LR
+    T["timer<br/>every 1 ms"] -- pulse --> CH(("watchdog's<br/>channel"))
+    P["pet<br/>(guarded process)"] -- "MsgSend(fd, MSG_BEAT)" --> CH
+    C["cat / echo"] -- "read() / write()" --> CH
+    K["kernel, when pet<br/>exits or is killed"] -- close --> CH
+    CH --> D["dispatch loop<br/>(one thread)"]
+    D --> H1["on_tick: deadline?"]
+    D --> H2["on_beat: alive"]
+    D --> H3["io_read / io_write"]
+    D --> H4["io_close_ocb: gone"]
+```
 
 ## What you need
 
@@ -68,11 +91,14 @@ ssh -p 2222 root@localhost uname -a
 # QNX boat 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
 ```
 
-Build the three programs on the host and copy them over:
+> **Checkpoint:** `uname -a` over ssh prints `QNX ... 8.0.0`. If ssh is refused, wait a few
+> more seconds and check that `console.log` ends with `Startup complete`.
+
+Build the programs on the host and copy them over:
 
 ```bash
 cd codelab && make        # qcc -Vgcc_ntox86_64 -Wall -Wextra -O2 ...
-scp -P 2222 01_tick 02_watchdog pet busy-test.sh root@localhost:/tmp/
+scp -P 2222 01_tick 02_watchdog pet busy-test.sh solutions/03_watchdog_plus root@localhost:/tmp/
 ```
 
 ## Step 1: a 1 ms tick, delivered as a pulse
@@ -120,6 +146,11 @@ priority 40: 3000 ticks, mean jitter    8.3 us, worst    137.7 us
 ```
 
 *Jitter* is how far each interval between two ticks is from 1 ms. Keep these numbers in mind for step 3.
+
+> **Checkpoint:** three lines, one per second, with a mean jitter of a few microseconds to a few
+> tens. Your numbers will differ from ours (another machine, another load); what matters is the
+> order of magnitude. If nothing prints, check that you ran it as root: `SCHED_FIFO` at
+> priority 40 needs it.
 
 ## Step 2: a watchdog that is a file
 
@@ -235,6 +266,10 @@ EXPIRED: no heartbeat for 100 ms (seen 986.6 us after the deadline)
 
 The watchdog noticed the silence within about a millisecond, with a 1 ms tick.
 
+> **Checkpoint:** `EXPIRED` appears about 100 ms after `pet` goes silent, `cat` shows
+> `state: EXPIRED`, and a new `pet` brings `heartbeat back`. Stop the watchdog before the
+> exercises: `slay 02_watchdog`.
+
 **Why almost exactly 1 ms, not anywhere between 0 and 1 ms?** QNX timers fire on the system
 clock tick (1 ms by default). `pet`'s `usleep()` wakes on a tick, so the last heartbeat
 arrives just after a tick; the deadline, exactly 100 ms later, falls just after a tick too;
@@ -279,6 +314,9 @@ guards.
 > and keep their process ids so you can kill exactly those (`kill -9 $PIDS`); `slay sh` would
 > kill your own shell too.
 
+> **Checkpoint:** with the tick above the load, the worst case stays far below 1 ms; at the same
+> priority it grows to several milliseconds.
+
 These numbers come from a virtual machine on a laptop, whose virtual CPUs are ordinary host
 threads; on real hardware expect tighter worst cases. The comparison between rows is what this
 step shows.
@@ -289,14 +327,85 @@ A watchdog in one thread with no locks, because every input (timer, client, `cat
 on one channel, handled one at a time. It is a file, so any tool can inspect it, and any client
 can reach it by path. It stays on time under full CPU load because of its priority.
 
-## Going further
+## Exercises
 
+Try each one yourself first; the hints are enough. A tested solution for both is in
+[`solutions/03_watchdog_plus.c`](solutions/03_watchdog_plus.c) (built by `make`).
+
+### Exercise 1: reset the counters with `echo` (5 min)
+
+Make `echo reset > /dev/codelab-wd` set `beats` and `expiries` back to 0, and refuse anything else.
+
+Hints:
+- Set `io_funcs.write` to your own `io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb)`.
+- Start with `iofunc_write_verify()`, then read the data that follows the header with
+  `resmgr_msgread(ctp, buf, n, sizeof msg->i)`: the client's bytes may not all be in the
+  first receive buffer.
+- Tell the client how many bytes you took with `_IO_SET_WRITE_NBYTES(ctp, msg->i.nbytes)` and
+  return `EOK`; return `EINVAL` for anything else.
+
+### Exercise 2: know at once when the guarded process dies (10 min)
+
+A deadline catches a process that **hangs**, but only after the deadline. A process that
+**dies** can be caught sooner: when a process exits or is killed, even with `kill -9`, the
+kernel closes its file descriptors for it, and each close reaches the resource manager that owns
+the path as a message. Use it.
+
+Hints:
+- In `on_beat()`, remember who is sending heartbeats: `ctp->info.pid`.
+- Set `io_funcs.close_ocb` to your own handler. If `ctp->info.pid` is that client, report it as
+  gone, then call `iofunc_close_ocb_default()` so the framework still frees the connection.
+- Don't let the deadline fire for a client you already know is gone.
+
+### What the solution does
+
+```
+# ./03_watchdog_plus -d 100 &
+watchdog on /dev/codelab-wd, deadline 100 ms, priority 30
+# ./pet -n 5 -i 20
+client 794647 connected
+pet: sent 5 heartbeats, now going silent
+client 794647 gone: connection closed 21.3 ms after its last heartbeat
+# echo reset > /dev/codelab-wd
+counters reset
+# echo hello > /dev/codelab-wd; echo "exit status $?"
+exit status 1
+# ./pet -n 1000 -i 20 &          (then, half a second later)
+# kill -9 $!
+client 827415 connected
+heartbeat back
+client 827415 gone: connection closed 20.7 ms after its last heartbeat
+# ./pet -n 1000 -i 20 &          (then, half a second later)
+# kill -STOP $!                  (frozen, not dead)
+client 851991 connected
+heartbeat back
+EXPIRED: no heartbeat for 100 ms (seen 1034.3 us after the deadline)
+# cat /dev/codelab-wd
+state: EXPIRED
+beats: 48
+expiries: 1
+last_detect_us: 1034.3
+```
+
+Read the three cases together:
+
+| What happened to `pet` | How the watchdog knew | When |
+|---|---|---|
+| exited normally | close message | at once (21 ms after the last beat, well before the 100 ms deadline) |
+| killed with `kill -9` | close message from the kernel | at once (21 ms after the last beat) |
+| frozen with `kill -STOP` | the deadline | 1 ms after the 100 ms deadline: its descriptor stays open |
+
+A real supervisor needs both: the close message for crashes, the deadline for hangs. And
+notice what you did *not* write: no signal handler, no polling of a process list. Closing a
+connection is just one more message on the same channel.
+
+### Going further, without a solution
+
+- Give each client its own deadline: keep a table keyed by `ctp->info.pid` instead of one
+  `client_pid`.
+- Look up the watchdog by name instead of by path with `name_attach()` / `name_open()`.
 - Act on expiry: in [the full project](../README.md) the same structure drives a boat's motors:
   when the AI captain's commands stop, the supervisor cuts thrust within a tick.
-- Give each client its own deadline: keep a table keyed by the `id` in `beat_t`, or by
-  `ctp->info.pid`.
-- Add `io_write()` so `echo reset > /dev/codelab-wd` clears the counters.
-- Look up a server by name instead of by path with `name_attach()` / `name_open()`.
 
 ## Troubleshooting
 
@@ -305,4 +414,6 @@ can reach it by path. It stays on time under full CPU load because of its priori
 | `qcc: command not found` after sourcing | Source `qnxsdp-env.sh` from **bash**, not zsh |
 | `/dev/codelab-wd: No such file or directory` in `pet` | Start `02_watchdog` first |
 | ssh hangs during step 3 | Busy loops at your shell's priority: run them from `on -p 63 sh busy-test.sh` |
+| `echo reset` does nothing | You are running `02_watchdog`; the exercises need `03_watchdog_plus` |
+| Numbers or messages from the wrong watchdog | Two can run at once: QNX lets both register `/dev/codelab-wd`, and the newest one answers. Stop the old one: `slay 02_watchdog` |
 | `ClockPeriod` cannot make the tick finer | Setting it returned "Not supported" on QNX 8.0 in our image; see `TIMER_PRECISE` above |

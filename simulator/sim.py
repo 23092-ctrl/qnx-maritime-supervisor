@@ -187,7 +187,8 @@ def run(args):
         rows.append({"t": round(t, 3), "x": boat.x, "y": boat.y, "heading": boat.heading,
                      "speed": boat.speed, "left": ml, "right": mr, "state": out["state"],
                      "reasons": "|".join(out["reasons"]), "phase": captain.phase,
-                     "sonar": world.sonar(boat)})
+                     "sonar": world.sonar(boat),
+                     "sup_age": round(t - out_at, 3) if out_at >= 0 else -1})  # since the supervisor last spoke
         if view and int(t / DT) % 10 == 0:  # 10 Hz redraw keeps the loop real-time
             view.draw(boat, out, captain, t, args.scenario)
         t += DT
