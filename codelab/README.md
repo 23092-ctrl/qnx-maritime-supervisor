@@ -16,6 +16,14 @@ that make it different from a general-purpose OS:
 The key idea you will see: **on QNX, a file descriptor is a message-passing connection.** A
 client opens `/dev/codelab-wd` and sends its heartbeats with `MsgSend()` on that descriptor.
 
+> **A series of three QNX 8.0 codelabs**, each standalone, all run in QEMU with no hardware:
+>
+> | # | Codelab | QNX features |
+> |---|---|---|
+> | 1 | **A real-time watchdog** (this one) | pulses, message passing, a resource manager, priorities |
+> | 2 | [Know within a millisecond that a process died](https://github.com/23092-ctrl/qnx-diag/tree/main/codelab) | process-manager events, registered events, `/proc`, zombies, `dumper` |
+> | 3 | [Your first PCI driver](https://github.com/23092-ctrl/qnx-virtio-console/tree/main/codelab) | `libpci`, DMA memory, virtqueues, interrupts as pulses |
+
 Time: about 60 minutes, most of it the one-time setup.
 
 | Step | Time | You will learn |
@@ -404,6 +412,9 @@ connection is just one more message on the same channel.
 - Give each client its own deadline: keep a table keyed by `ctp->info.pid` instead of one
   `client_pid`.
 - Look up the watchdog by name instead of by path with `name_attach()` / `name_open()`.
+- Watch processes that never open your path: the process manager can send you a pulse when
+  *any* process ends. [Codelab 2](https://github.com/23092-ctrl/qnx-diag/tree/main/codelab) shows how, and the QNX 8 call without which it silently
+  never fires.
 - Act on expiry: in [the full project](../README.md) the same structure drives a boat's motors:
   when the AI captain's commands stop, the supervisor cuts thrust within a tick.
 
