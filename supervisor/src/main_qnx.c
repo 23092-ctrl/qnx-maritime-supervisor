@@ -267,7 +267,7 @@ int main(int argc, char **argv)
 
     for (;;) {
         union { struct _pulse pulse; uint16_t type; UdpMsg udp; OperatorMsg op; StatusMsg st; } m;
-        int rcvid = MsgReceive(chid, &m, sizeof m, NULL);
+        rcvid_t rcvid = MsgReceive(chid, &m, sizeof m, NULL); /* 64-bit on QNX 8: an int truncates it */
         uint64_t t = now_ns();
         if (rcvid == -1)
             continue;
